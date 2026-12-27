@@ -1,0 +1,70 @@
+# Shim Owners
+
+Which installed package provides a command in node_modules/.bin?
+Two dependencies can declare the same executable. On Windows a command
+named pilot.cmd can even overlap a generated launcher for pilot. Inspect
+each launcher and compare its target with the packages that claim it.
+
+## Quick start
+
+Download and extract the release source ZIP. Copy `shim_owners.py` anywhere.
+Use Python 3.9+ with no third-party dependencies. Point -C at a trusted
+project with an existing npm installation. The project should contain
+node_modules directly. For example, to inspect an installed eslint:
+
+```sh
+python shim_owners.py -C ./my-project eslint
+python shim_owners.py -C ./my-project eslint --json
+```
+
+Pass the bin command name from package.json. Platform defaults to the
+host. Use `--platform windows` for npm shell, CMD and PowerShell wrappers,
+or `--platform posix` for symbolic links. This reads the selected directory
+without running npm, packages or launchers.
+
+## Interpreting a conflict
+
+For example, two packages both declaring pilot might yield this line group
+for the CMD wrapper:
+
+```text
+'pilot.cmd' collision
+  matches 'pilot' -> 'first/cli.js'
+  claims 'pilot' -> 'second/cli.js'
+```
+
+The wrapper references first/cli.js. Check the other rows too; different
+shells may have different matches. Review the dependencies that installed
+these packages with npm explain. Remove an unnecessary provider or invoke
+the intended package's documented entry point explicitly. Recheck after
+a clean installation.
+
+Exit 0 means each launcher has a unique matching declaration and its target
+file exists. Exit 1 means findings. Exit 2 means an invocation or input
+error. JSON is a list ordered by launcher (bare, .cmd, .ps1 on Windows).
+Each row contains launcher, claims, matches, missing (declarations with
+missing targets), and issues. Declarations give the installed package
+directory, command and target relative to node_modules.
+
+* collision means multiple declarations claim one physical filename.
+* undeclared means no declaration for the requested command.
+* missing-launcher or missing-target means an expected file is absent.
+* unresolved means a present launcher lacks a unique recognizable match.
+
+## Scope and tests
+
+Checks one installation level including scoped packages and aliases.
+Nested dependencies have their own .bin directories. Scans package.json
+bin strings and maps with package-relative targets. Folders without a
+manifest are skipped. Parent traversal in bin declarations is unsupported.
+Use a stable, trusted installation: package directories can themselves be
+links. Windows comparison uses Unicode case folding. Filesystem lookup
+still uses the host. Windows wrapper recognition looks for quoted npm
+relative target references in files up to 64 KiB. Custom wrappers can
+produce false matches or unresolved results. Symlink matching is lexical.
+This does not prove what code executes, inspect PATH, predict npx downloads,
+or model other package managers.
+
+Run `python -m unittest -v` from the extracted directory. Tested on Windows
+with Python 3.9 and 3.14 and local npm 11.16.0 installations. POSIX link
+reading is simulated in the tests. MIT license.
