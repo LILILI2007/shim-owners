@@ -83,6 +83,40 @@ def declarations(root):
                        target=(folder / target).relative_to(root).as_posix())
 
 
+def predict(filename, windows):
+    """Group root launcher claims using the packages map only."""
+    lock = json.loads(Path(filename).read_text(encoding="utf-8-sig"))
+    if (not isinstance(lock, dict) or lock.get("lockfileVersion") not in (2, 3)
+            or not isinstance(lock.get("packages"), dict)):
+        raise ValueError("Expected npm lockfile version 2 or 3 with packages")
+    entries = lock["packages"]
+    slots = {}
+    for path, entry in sorted(entries.items()):
+        if not re.fullmatch(r"node_modules/(?:@[^/]+/)?[^/@][^/]*", path):
+            continue
+        package = path[len("node_modules/"):]
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid record for " + package)
+        if entry.get("link") is True:
+            dest = entry.get("resolved")
+            entry = entries.get(dest) if isinstance(dest, str) else None
+            if not isinstance(entry, dict) or entry.get("link") is True:
+                raise ValueError("Unresolved package link for " + package)
+        bins = entry.get("bin", {})
+        if not isinstance(bins, dict):
+            raise ValueError("Expected normalized bin map in " + package)
+        for command, target in sorted(bins.items()):
+            validate(command)
+            target = relative(target, package)
+            claim = dict(package=package, command=command, target=(Path(package) / target).as_posix())
+            for suffix in (("", ".cmd", ".ps1") if windows else ("",)):
+                name = command + suffix
+                key = name.casefold() if windows else name
+                row = slots.setdefault(key, dict(launcher=name, claims=[], issues=["collision"]))
+                row["claims"].append(claim)
+    return [row for _, row in sorted(slots.items()) if len(row["claims"]) > 1]
+
+
 def observed(path, windows):
     if path.is_symlink():
         link = os.readlink(path)
@@ -163,13 +197,17 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("command", nargs="?")
     mode.add_argument("--all", action="store_true", help="audit all declared and installed launchers")
-    parser.add_argument("-C", default=".", help="project containing node_modules")
+    mode.add_argument("--lockfile", action="store_true", help="predict root collisions from package-lock.json")
+    parser.add_argument("-C", default=".", help="npm project directory")
     parser.add_argument("--platform", choices=["windows", "posix"],
                         default="windows" if os.name == "nt" else "posix")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
-        rows = inspect(Path(args.C) / "node_modules", args.command, args.platform == "windows")
+        if args.lockfile:
+            rows = predict(Path(args.C) / "package-lock.json", args.platform == "windows")
+        else:
+            rows = inspect(Path(args.C) / "node_modules", args.command, args.platform == "windows")
     except (OSError, ValueError, RecursionError) as exc:
         print(ascii(str(exc)), file=sys.stderr)
         return 2
@@ -179,8 +217,8 @@ def main():
         for row in rows:
             print(ascii(row["launcher"]), ", ".join(row["issues"]) or "ok")
             for claim in row["claims"]:
-                state = "matches" if claim in row["matches"] else "claims"
-                invalid = " (missing)" if claim in row["missing"] else ""
+                state = "matches" if claim in row.get("matches", []) else "claims"
+                invalid = " (missing)" if claim in row.get("missing", []) else ""
                 if claim in row.get("directories", []):
                     invalid = " (directory)"
                 print(" ", state, ascii(claim["command"]), "->", ascii(claim["target"]) + invalid)

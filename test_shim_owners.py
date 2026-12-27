@@ -6,7 +6,56 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from shim_owners import inspect
+from shim_owners import inspect, predict
+
+
+class Lockfile(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.lock = Path(temp.name) / "package-lock.json"
+
+    def write(self, entries, version=3):
+        self.lock.write_text(json.dumps(dict(lockfileVersion=version, packages=entries)), encoding="utf8")
+
+    def test_windows_suffix(self):
+        self.write({"node_modules/@scope/pkg": {"bin": {"Pilot": "cli.js"}},
+                    "node_modules/b": {"bin": {"pilot.cmd": "b.js"}}}, 2)
+        rows = predict(self.lock, True)
+        self.assertEqual([row["launcher"] for row in rows], ["Pilot.cmd"])
+        self.assertEqual(rows[0]["claims"][0]["target"], "@scope/pkg/cli.js")
+        self.assertEqual(predict(self.lock, False), [])
+
+    def test_nested(self):
+        entry = {"bin": {"x": "cli.js"}}
+        self.write({"": entry, "node_modules/a": entry, "node_modules/a/node_modules/b": entry,
+                    "packages/c": entry})
+        self.assertFalse(predict(self.lock, True))
+
+    def test_link(self):
+        self.write({"node_modules/a": {"link": True, "resolved": "packages/local"},
+                    "packages/local": {"bin": {"x": "app.js"}},
+                    "node_modules/b": {"bin": {"x": "cli.js"}}})
+        proc = subprocess.run([sys.executable, str(Path(__file__).with_name("shim_owners.py")),
+                               "-C", self.lock.parent, "--lockfile", "--platform", "windows", "--json"],
+                              capture_output=True)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        rows = json.loads(proc.stdout)
+        self.assertEqual([row["launcher"] for row in rows], ["x", "x.cmd", "x.ps1"])
+        self.assertEqual(rows[0]["claims"][0]["package"], "a")
+        self.assertNotIn("matches", rows[0])
+
+    def test_malformed(self):
+        for record in (None, {"link": True, "resolved": "absent"}, {"bin": "cli.js"},
+                       {"bin": {"a": "../invalid.js"}}):
+            self.write({"node_modules/a": record})
+            with self.assertRaises(ValueError):
+                predict(self.lock, True)
+
+    def test_legacy(self):
+        self.write({}, 1)
+        with self.assertRaises(ValueError):
+            predict(self.lock, False)
 
 
 class Installed(unittest.TestCase):

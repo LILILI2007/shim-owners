@@ -22,6 +22,30 @@ host. Use `--platform windows` for npm shell, CMD and PowerShell wrappers,
 or `--platform posix` for symbolic links. This reads the selected directory
 without running npm, packages or launchers.
 
+## Predict conflicts before installing
+
+Use an existing npm package-lock.json (version 2 or 3) without
+node_modules. For example, run both checks on a proposed dependency update.
+
+```sh
+python shim_owners.py -C ./my-project --lockfile --platform windows --json
+python shim_owners.py -C ./my-project --lockfile --platform posix
+```
+
+This mode reads normalized bin maps for packages directly under the root
+node_modules, including scoped packages and links with an entry in the
+same lockfile. It groups potential launcher names, including Windows
+wrapper suffixes. See [npm #6152](https://github.com/npm/cli/issues/6152)
+for an example of competing providers.
+
+Only collisions appear. JSON rows contain launcher, claims and issues.
+Exit 0 means no collisions found, 1 means potential collisions and 2
+means input or usage error. Choose one of --lockfile, --all or a command.
+The prediction includes dev and optional packages even if npm omits
+them on your platform. Nested installations, absent bin metadata and
+installation scripts are outside scope. Use --all after installation to
+check which targets actually own the launchers.
+
 ## Audit every launcher
 
 Run `python shim_owners.py -C ./my-project --all --json` after installation.
