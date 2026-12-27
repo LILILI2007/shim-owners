@@ -25,7 +25,29 @@ def validate(command):
         raise ValueError("Expected a single command name")
 
 
+def relative(value, package):
+    if not isinstance(value, str) or not value:
+        raise ValueError("Invalid bin path in " + package)
+    value = value.replace("\\", "/")
+    if (value.startswith("/") or ":" in value or "\0" in value
+            or ".." in value.split("/")):
+        raise ValueError("Expected a package-relative bin in " + package)
+    return Path(value)
+
+
+def installed_bins(lock, package):
+    entries = lock.get("packages") if isinstance(lock, dict) else None
+    record = entries.get("node_modules/" + package) if isinstance(entries, dict) else None
+    if isinstance(record, dict) and record.get("link") is True:
+        resolved = record.get("resolved")
+        record = entries.get(resolved) if isinstance(resolved, str) else None
+    if not isinstance(record, dict) or not isinstance(record.get("bin"), dict):
+        raise ValueError("Missing npm bin mapping for " + package)
+    return record["bin"]
+
+
 def declarations(root):
+    lock = None
     for folder in packages(root):
         manifest = folder / "package.json"
         if not manifest.is_file():
@@ -35,6 +57,14 @@ def declarations(root):
         if not isinstance(data, dict):
             raise ValueError("Expected an object in " + package)
         bins = data.get("bin", {})
+        directories = data.get("directories")
+        directory = None
+        if ("bin" not in data and isinstance(directories, dict)
+                and "bin" in directories):
+            directory = relative(directories["bin"], package)
+            if lock is None:
+                lock = json.loads((root / ".package-lock.json").read_text(encoding="utf-8-sig"))
+            bins = installed_bins(lock, package)
         if bins is None:
             continue
         if isinstance(bins, str):
@@ -46,12 +76,9 @@ def declarations(root):
             raise ValueError("Invalid bin in " + package)
         for command, target in sorted(bins.items()):
             validate(command)
-            if not isinstance(target, str) or not target:
-                raise ValueError("Invalid bin target in " + package)
-            target = target.replace("\\", "/")
-            if (target.startswith("/") or ":" in target or "\0" in target
-                    or ".." in target.split("/")):
-                raise ValueError("Expected a package-relative bin in " + package)
+            target = relative(target, package)
+            if directory is not None and directory not in target.parents:
+                raise ValueError("Stale npm bin mapping for " + package)
             yield dict(package=package, command=command,
                        target=(folder / target).relative_to(root).as_posix())
 
@@ -118,11 +145,16 @@ def inspect(root, command, windows):
                 matches = [c for c in claims if key(c["target"]) == ref]
             if len(matches) != 1:
                 issues.append("unresolved")
-        missing = [c for c in claims if not (root / c["target"]).is_file()]
+        directories = [c for c in claims if (root / c["target"]).is_dir()]
+        if directories:
+            issues.append("directory-target")
+        missing = [c for c in claims if c not in directories and not (root / c["target"]).is_file()]
         if missing:
             issues.append("missing-target")
-        rows.append(dict(launcher=name, claims=claims, matches=matches,
-                         missing=missing, issues=issues))
+        row = dict(launcher=name, claims=claims, matches=matches, missing=missing, issues=issues)
+        if directories:
+            row["directories"] = directories
+        rows.append(row)
     return rows
 
 
@@ -149,6 +181,8 @@ def main():
             for claim in row["claims"]:
                 state = "matches" if claim in row["matches"] else "claims"
                 invalid = " (missing)" if claim in row["missing"] else ""
+                if claim in row.get("directories", []):
+                    invalid = " (directory)"
                 print(" ", state, ascii(claim["command"]), "->", ascii(claim["target"]) + invalid)
     return int(any(row["issues"] for row in rows))
 

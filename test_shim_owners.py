@@ -134,6 +134,52 @@ class Installed(unittest.TestCase):
         self.wrappers("one/cli.js")
         self.assertEqual(len(json.loads(self.cli("--all", 0))), 3)
 
+    def directory_bin(self, bins, linked=False):
+        self.add("one", {})
+        folder = self.root / "one"
+        (folder / "tools").mkdir()
+        (folder / "tools" / "go").write_bytes(b"")
+        (folder / "package.json").write_text('{"directories":{"bin":"./tools"}}')
+        record = {"bin": bins}
+        entries = {"node_modules/one": record}
+        if linked:
+            entries = {"node_modules/one": {"link": True, "resolved": "../src"},
+                       "../src": record}
+        (self.root / ".package-lock.json").write_text(json.dumps({"packages": entries}))
+        self.wrappers("one/tools/go")
+
+    def test_directory_bin(self):
+        self.directory_bin({"go": "tools/go"})
+        self.assertEqual(len(json.loads(self.cli("--all", 0))), 3)
+
+    def test_directory_bin_link(self):
+        self.directory_bin({"go": "tools/go"}, linked=True)
+        self.assertEqual(len(json.loads(self.cli("go", 0))), 3)
+
+    def test_directory_target(self):
+        self.directory_bin({"go": "tools/sub"})
+        (self.root / "one/tools/sub").mkdir()
+        self.wrappers("one/tools/sub")
+        row = json.loads(self.cli("go", 1))[0]
+        self.assertEqual(row["issues"], ["directory-target"])
+        self.assertEqual(row["directories"], row["claims"])
+        self.assertEqual(row["missing"], [])
+
+    def test_directory_stale(self):
+        self.directory_bin({"go": "tools-old/go"})
+        self.assertEqual(self.cli("go", 2), b"")
+
+    def test_directory_no_lock(self):
+        self.directory_bin({"go": "tools/go"})
+        (self.root / ".package-lock.json").unlink()
+        self.assertEqual(self.cli("go", 2), b"")
+
+    def test_regular_bins_ignore_lock(self):
+        self.add("one", {"go": "cli.js"})
+        (self.root / ".package-lock.json").write_text("{")
+        self.wrappers("one/cli.js")
+        self.assertEqual(len(json.loads(self.cli("--all", 0))), 3)
+
     def test_invalid_command(self):
         self.assertEqual(self.cli("../go", 2), b"")
 

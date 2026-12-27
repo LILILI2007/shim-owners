@@ -64,7 +64,20 @@ directory, command and target relative to node_modules.
 * undeclared means no declaration for the requested command, or in batch
   mode an installed entry with no matching declaration.
 * missing-launcher or missing-target means an expected file is absent.
+* directory-target means a launcher points to a directory. The optional
+  directories array identifies the affected declarations.
 * unresolved means a present launcher lacks a unique recognizable match.
+
+## Packages using directories.bin
+
+When package.json declares directories.bin without an explicit bin field,
+npm expands the directory at install time. Shim Owners reads the resulting
+bin map from node_modules/.package-lock.json, including local package links.
+This avoids guessing which nested or hidden files npm included. A missing
+lock or mapping, or a target outside the declared directory, is an input
+error even for a single-command check. An outdated lock can still give
+stale results. Use a fresh npm install. Explicit bin declarations work
+without any lockfile.
 
 ## Scope and tests
 
