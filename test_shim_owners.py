@@ -52,6 +52,31 @@ class Lockfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 predict(self.lock, True)
 
+    def test_omit(self):
+        bins = {"x": "cli.js"}
+        self.write({"node_modules/a": {"bin": bins, "dev": True},
+                    "node_modules/b": {"bin": bins, "optional": True},
+                    "node_modules/c": {"bin": bins, "devOptional": True},
+                    "node_modules/d": {"bin": bins}})
+        for omitted, expected in [((), "abcd"), (("dev",), "bcd"), (("optional",), "acd")]:
+            row, = predict(self.lock, False, omitted)
+            self.assertEqual([c["package"] for c in row["claims"]], list(expected))
+        self.assertFalse(predict(self.lock, False, ["dev", "optional"]))
+
+    def test_omit_cli(self):
+        bins = {"x": "cli.js"}
+        self.write({"node_modules/a": {"bin": bins, "dev": True},
+                    "node_modules/b": {"bin": bins, "optional": True},
+                    "node_modules/c": {"bin": bins}})
+        cli = [sys.executable, str(Path(__file__).with_name("shim_owners.py")),
+               "-C", self.lock.parent, "--omit=dev", "--omit=optional", "--json"]
+        proc = subprocess.run(cli + ["--lockfile"], capture_output=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), [])
+        proc = subprocess.run(cli + ["--all"], capture_output=True)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn(b"--omit requires", proc.stderr)
+
     def test_legacy(self):
         self.write({}, 1)
         with self.assertRaises(ValueError):

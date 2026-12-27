@@ -41,8 +41,19 @@ for an example of competing providers.
 Only collisions appear. JSON rows contain launcher, claims and issues.
 Exit 0 means no collisions found, 1 means potential collisions and 2
 means input or usage error. Choose one of --lockfile, --all or a command.
-The prediction includes dev and optional packages even if npm omits
-them on your platform. Nested installations, absent bin metadata and
+By default, predictions include dev and optional packages. To model a
+production install, match the explicit omit flags passed to npm.
+
+```sh
+python shim_owners.py -C ./my-project --lockfile --omit=dev --omit=optional
+```
+
+Each flag excludes root records marked with that flag in the
+[npm lockfile](https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json/).
+Records marked only devOptional are excluded when both flags are given.
+The filter uses the installed slot's own flags before resolving links.
+It does not evaluate npm configuration, NODE_ENV, OS or CPU constraints.
+Nested installations, absent bin metadata and
 installation scripts are outside scope. Use --all after installation to
 check which targets actually own the launchers.
 

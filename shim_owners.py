@@ -83,7 +83,7 @@ def declarations(root):
                        target=(folder / target).relative_to(root).as_posix())
 
 
-def predict(filename, windows):
+def predict(filename, windows, omit=()):
     """Group root launcher claims using the packages map only."""
     lock = json.loads(Path(filename).read_text(encoding="utf-8-sig"))
     if (not isinstance(lock, dict) or lock.get("lockfileVersion") not in (2, 3)
@@ -97,6 +97,9 @@ def predict(filename, windows):
         package = path[len("node_modules/"):]
         if not isinstance(entry, dict):
             raise ValueError("Invalid record for " + package)
+        if (any(entry.get(flag) is True for flag in omit)
+                or (entry.get("devOptional") is True and "dev" in omit and "optional" in omit)):
+            continue
         if entry.get("link") is True:
             dest = entry.get("resolved")
             entry = entries.get(dest) if isinstance(dest, str) else None
@@ -198,14 +201,18 @@ def main():
     mode.add_argument("command", nargs="?")
     mode.add_argument("--all", action="store_true", help="audit all declared and installed launchers")
     mode.add_argument("--lockfile", action="store_true", help="predict root collisions from package-lock.json")
+    parser.add_argument("--omit", choices=("dev", "optional"), action="append", default=[],
+                        help="exclude flagged packages from --lockfile predictions (repeatable)")
     parser.add_argument("-C", default=".", help="npm project directory")
     parser.add_argument("--platform", choices=["windows", "posix"],
                         default="windows" if os.name == "nt" else "posix")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.omit and not args.lockfile:
+        parser.error("--omit requires --lockfile")
     try:
         if args.lockfile:
-            rows = predict(Path(args.C) / "package-lock.json", args.platform == "windows")
+            rows = predict(Path(args.C) / "package-lock.json", args.platform == "windows", args.omit)
         else:
             rows = inspect(Path(args.C) / "node_modules", args.command, args.platform == "windows")
     except (OSError, ValueError, RecursionError) as exc:
