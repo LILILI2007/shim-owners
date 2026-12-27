@@ -105,12 +105,38 @@ class Installed(unittest.TestCase):
             (self.bin / ("go" + ext)).write_text(
                 'call "' + prefix + value + '"\n', encoding="utf8")
 
-    def cli(self, name, code):
+    def cli(self, name, code, *extra):
         proc = subprocess.run([sys.executable, str(Path(__file__).with_name("shim_owners.py")),
                                "-C", str(self.root.parent), "--json",
-                               "--platform", "windows", name], capture_output=True)
+                               "--platform", "windows", name, *extra], capture_output=True)
         self.assertEqual(proc.returncode, code, proc.stderr)
         return proc.stdout
+
+    def test_expect_alias(self):
+        self.add("@scope/alias", "./cli.js", "@real/go")
+        self.wrappers("@scope/alias/cli.js")
+        rows = json.loads(self.cli("go", 0, "--expect-provider", "@scope/alias"))
+        self.assertEqual([r["expected_provider"] for r in rows], ["@scope/alias"] * 3)
+        rows = json.loads(self.cli("go", 1, "--expect-provider", "@real/go"))
+        self.assertTrue(all(r["issues"] == ["provider-mismatch"] for r in rows))
+
+    def test_expected_split(self):
+        for name in ("one", "two"):
+            self.add(name, {"go": "cli.js"})
+        self.wrappers("one/cli.js")
+        (self.bin / "go.ps1").write_text('"$basedir/../two/cli.js"')
+        rows = inspect(self.root, "go", True, "ONE")
+        self.assertEqual([r["issues"] for r in rows],
+                         [["collision"], ["collision"], ["collision", "provider-mismatch"]])
+
+    def test_expected_missing(self):
+        self.add("one", {"go": "cli.js"})
+        row, = inspect(self.root, "go", False, "one")
+        self.assertEqual(row["issues"], ["missing-launcher", "provider-unverified"])
+
+    def test_expected_invalid(self):
+        for mode in ("--all", "--lockfile", "go"):
+            self.cli(mode, 2, "--expect-provider", "../one")
 
     def test_scoped_alias(self):
         self.add("@scope/alias", "./cli.js", "@real/go")

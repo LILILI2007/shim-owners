@@ -22,6 +22,28 @@ host. Use `--platform windows` for npm shell, CMD and PowerShell wrappers,
 or `--platform posix` for symbolic links. This reads the selected directory
 without running npm, packages or launchers.
 
+## Check which package a workspace expects
+
+Two workspaces can expect different providers of the same hoisted command
+([npm #9712](https://github.com/npm/cli/issues/9712)). For example, if
+team-b depends on tool-b, check the shared root launchers after npm ci:
+
+```sh
+python shim_owners.py -C . sample-cli --expect-provider tool-b --json
+```
+
+Use the installed directory name, including any scope or alias. Point -C
+at the installation level you want to inspect. Check a workspace with its
+own node_modules separately. This does not simulate npm exec or PATH lookup.
+
+Each row includes expected_provider. A unique match to a different package
+or command adds provider-mismatch. If a launcher is missing or has no
+unique match, provider-unverified appears instead. The check compares
+declarations and wrapper references, not the contents of the target script.
+Other findings still cause exit 1, including a collision even when the
+current launcher points to the expected provider. Use with one installed
+command only.
+
 ## Predict conflicts before installing
 
 Use an existing npm package-lock.json (version 2 or 3) without

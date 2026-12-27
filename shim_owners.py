@@ -136,7 +136,10 @@ def observed(path, windows):
     return set(re.findall(r'"(?:%dp0%|\$basedir)/\.\./([^"\r\n]+)"', text))
 
 
-def inspect(root, command, windows):
+def inspect(root, command, windows, expected=None):
+    if expected is not None:
+        if command is None or not re.fullmatch(r"(?:@[\w~-][\w.~-]*/)?[\w~-][\w.~-]*", expected):
+            raise ValueError("Expected a command and a package directory like tool or @scope/tool")
     if command is not None:
         validate(command)
     root = Path(root).absolute()
@@ -189,6 +192,13 @@ def inspect(root, command, windows):
         if missing:
             issues.append("missing-target")
         row = dict(launcher=name, claims=claims, matches=matches, missing=missing, issues=issues)
+        if expected is not None:
+            row["expected_provider"] = expected
+            if len(matches) != 1:
+                issues.append("provider-unverified")
+            elif (key(matches[0]["package"]) != key(expected)
+                  or key(matches[0]["command"]) != key(command)):
+                issues.append("provider-mismatch")
         if directories:
             row["directories"] = directories
         rows.append(row)
@@ -204,17 +214,22 @@ def main():
     parser.add_argument("--omit", choices=("dev", "optional"), action="append", default=[],
                         help="exclude flagged packages from --lockfile predictions (repeatable)")
     parser.add_argument("-C", default=".", help="npm project directory")
+    parser.add_argument("--expect-provider", metavar="PACKAGE",
+                        help="check installed launchers against a package directory or alias")
     parser.add_argument("--platform", choices=["windows", "posix"],
                         default="windows" if os.name == "nt" else "posix")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.expect_provider is not None and args.command is None:
+        parser.error("--expect-provider requires a single command")
     if args.omit and not args.lockfile:
         parser.error("--omit requires --lockfile")
     try:
         if args.lockfile:
             rows = predict(Path(args.C) / "package-lock.json", args.platform == "windows", args.omit)
         else:
-            rows = inspect(Path(args.C) / "node_modules", args.command, args.platform == "windows")
+            rows = inspect(Path(args.C) / "node_modules", args.command, args.platform == "windows",
+                           args.expect_provider)
     except (OSError, ValueError, RecursionError) as exc:
         print(ascii(str(exc)), file=sys.stderr)
         return 2
@@ -223,6 +238,8 @@ def main():
     else:
         for row in rows:
             print(ascii(row["launcher"]), ", ".join(row["issues"]) or "ok")
+            if "expected_provider" in row:
+                print("  expected", ascii(row["expected_provider"]))
             for claim in row["claims"]:
                 state = "matches" if claim in row.get("matches", []) else "claims"
                 invalid = " (missing)" if claim in row.get("missing", []) else ""
