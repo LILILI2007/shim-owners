@@ -73,25 +73,41 @@ def observed(path, windows):
 
 
 def inspect(root, command, windows):
-    validate(command)
+    if command is not None:
+        validate(command)
     root = Path(root).absolute()
     suffixes = ("", ".cmd", ".ps1") if windows else ("",)
     key = str.casefold if windows else str
-    slots = {key(command + suffix): [] for suffix in suffixes}
+    names = {} if command is None else {
+        key(command + suffix): command + suffix for suffix in suffixes}
+    slots = {}
     for claim in declarations(root):
         for suffix in suffixes:
-            slot = key(claim["command"] + suffix)
-            if slot in slots:
-                slots[slot].append(claim)
+            name = claim["command"] + suffix
+            slot = key(name)
+            if command is None:
+                names.setdefault(slot, name)
+            if slot in names:
+                slots.setdefault(slot, []).append(claim)
+    if command is None:
+        directory = root / ".bin"
+        if directory.exists():
+            for entry in sorted(directory.iterdir()):
+                slot = key(entry.name)
+                names[slot] = entry.name
+        names = dict(sorted(names.items()))
     rows = []
-    for suffix in suffixes:
-        name = command + suffix
-        claims = slots[key(name)]
+    for slot, name in names.items():
+        claims = slots.get(slot, [])
+        if not claims and command is None:
+            rows.append(dict(launcher=name, claims=[], matches=[], missing=[],
+                             issues=["undeclared"]))
+            continue
         refs = observed(root / ".bin" / name, windows)
         issues = []
         if len(claims) > 1:
             issues.append("collision")
-        if not any(key(c["command"]) == key(command) for c in claims):
+        if command is not None and not any(key(c["command"]) == key(command) for c in claims):
             issues.append("undeclared")
         matches = []
         if refs is None:
@@ -112,7 +128,9 @@ def inspect(root, command, windows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("command", nargs="?")
+    mode.add_argument("--all", action="store_true", help="audit all declared and installed launchers")
     parser.add_argument("-C", default=".", help="project containing node_modules")
     parser.add_argument("--platform", choices=["windows", "posix"],
                         default="windows" if os.name == "nt" else "posix")

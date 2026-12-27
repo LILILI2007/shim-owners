@@ -103,6 +103,37 @@ class Installed(unittest.TestCase):
                 patch("os.readlink", return_value="../one/cli.js"):
             self.assertEqual(inspect(self.root, "go", False)[0]["issues"], [])
 
+    def test_all_suffix_union(self):
+        self.add("one", {"go": "cli.js"})
+        self.add("two", {"go.cmd": "cli.js"})
+        self.wrappers("one/cli.js")
+        rows = json.loads(self.cli("--all", 1))
+        self.assertEqual([r["launcher"] for r in rows],
+                         ["go", "go.cmd", "go.cmd.cmd", "go.cmd.ps1", "go.ps1"])
+        self.assertEqual(rows[1]["issues"], ["collision"])
+        self.assertEqual(rows[2]["issues"], ["missing-launcher"])
+
+    def test_all_orphan(self):
+        (self.bin / "stale").write_text("unknown")
+        rows = json.loads(self.cli("--all", 1))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["issues"], ["undeclared"])
+
+    def test_all_empty(self):
+        self.bin.rmdir()
+        self.assertEqual(json.loads(self.cli("--all", 0)), [])
+
+    def test_all_no_launchers(self):
+        self.add("one", {"go": "cli.js"})
+        self.bin.rmdir()
+        rows = json.loads(self.cli("--all", 1))
+        self.assertEqual([r["issues"] for r in rows], [["missing-launcher"]] * 3)
+
+    def test_all_clean(self):
+        self.add("one", {"go": "cli.js"})
+        self.wrappers("one/cli.js")
+        self.assertEqual(len(json.loads(self.cli("--all", 0))), 3)
+
     def test_invalid_command(self):
         self.assertEqual(self.cli("../go", 2), b"")
 

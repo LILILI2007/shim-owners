@@ -17,10 +17,24 @@ python shim_owners.py -C ./my-project eslint
 python shim_owners.py -C ./my-project eslint --json
 ```
 
-Pass the bin command name from package.json. Platform defaults to the
+Pass the bin command name from package.json or use --all. Platform defaults to the
 host. Use `--platform windows` for npm shell, CMD and PowerShell wrappers,
 or `--platform posix` for symbolic links. This reads the selected directory
 without running npm, packages or launchers.
+
+## Audit every launcher
+
+Run `python shim_owners.py -C ./my-project --all --json` after installation.
+This reads manifests once and compares all declared launcher filenames
+with all entries in the selected .bin directory. It can catch leftovers
+even when the package has disappeared. Undeclared entries may also be
+intentional local helpers. Review them before changing the installation.
+
+Batch rows are sorted by platform filename key. Each key appears once,
+even when one package's CMD wrapper overlaps another's bare command.
+With no declarations and no launchers, the result is an empty list and
+exit 0. A missing node_modules directory is an input error. Choose either
+a single command or --all.
 
 ## Interpreting a conflict
 
@@ -41,13 +55,14 @@ a clean installation.
 
 Exit 0 means each launcher has a unique matching declaration and its target
 file exists. Exit 1 means findings. Exit 2 means an invocation or input
-error. JSON is a list ordered by launcher (bare, .cmd, .ps1 on Windows).
+error. Single-command JSON is a list ordered by launcher (bare, .cmd, .ps1 on Windows).
 Each row contains launcher, claims, matches, missing (declarations with
 missing targets), and issues. Declarations give the installed package
 directory, command and target relative to node_modules.
 
 * collision means multiple declarations claim one physical filename.
-* undeclared means no declaration for the requested command.
+* undeclared means no declaration for the requested command, or in batch
+  mode an installed entry with no matching declaration.
 * missing-launcher or missing-target means an expected file is absent.
 * unresolved means a present launcher lacks a unique recognizable match.
 
