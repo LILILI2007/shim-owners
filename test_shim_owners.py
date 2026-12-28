@@ -112,6 +112,58 @@ class Installed(unittest.TestCase):
         self.assertEqual(proc.returncode, code, proc.stderr)
         return proc.stdout
 
+    def levels(self):
+        self.add("alpha", {"go": "cli.js"})
+        self.wrappers("alpha/cli.js")
+        local = self.root.parent / "apps/b/node_modules"
+        (local / ".bin").mkdir(parents=True)
+        (local / "beta").mkdir()
+        (local / "beta/package.json").write_text('{"bin":{"go":"cli.js"}}')
+        (local / "beta/cli.js").touch()
+        for ext in ("", ".cmd", ".ps1"):
+            (local / (".bin/go" + ext)).write_text('"$basedir/../beta/cli.js"')
+        return local
+
+    def test_workspace_nearest(self):
+        self.levels()
+        rows = json.loads(self.cli("go", 0, "--from-workspace", "apps/b",
+                                   "--expect-provider", "beta"))
+        for row in rows:
+            self.assertEqual(row["selected_level"], "apps/b/node_modules")
+            self.assertEqual(row["shadowed_levels"], ["node_modules"])
+            self.assertEqual(row["matches"][0]["package"], "beta")
+
+    def test_workspace_parent(self):
+        self.levels()
+        rows = json.loads(self.cli("go", 0, "--from-workspace", "apps"))
+        self.assertTrue(all(r["selected_level"] == "node_modules" for r in rows))
+
+    def test_workspace_split(self):
+        local = self.levels()
+        (local / ".bin/go.cmd").unlink()
+        rows = json.loads(self.cli("go", 1, "--from-workspace", "apps/b"))
+        self.assertTrue(all("split-level" in r["issues"] for r in rows))
+        self.assertEqual(rows[1]["matches"][0]["package"], "alpha")
+
+    def test_workspace_unresolved(self):
+        local = self.levels()
+        (local / ".bin/go.cmd").write_text("unknown")
+        rows = json.loads(self.cli("go", 1, "--from-workspace", "apps/b"))
+        self.assertEqual(rows[1]["issues"], ["unresolved"])
+        self.assertEqual(rows[1]["selected_level"], "apps/b/node_modules")
+
+    def test_workspace_absent(self):
+        self.levels()
+        rows = json.loads(self.cli("missing", 1, "--from-workspace", "apps/b"))
+        self.assertTrue(all(r["selected_level"] is None for r in rows))
+
+    def test_workspace_args(self):
+        self.cli("go", 2, "--from-workspace", "..")
+        self.cli("go", 2, "--from-workspace", str(self.root))
+        self.cli("--all", 2, "--from-workspace", ".")
+        self.cli("--lockfile", 2, "--from-workspace", ".")
+
+
     def test_expect_alias(self):
         self.add("@scope/alias", "./cli.js", "@real/go")
         self.wrappers("@scope/alias/cli.js")

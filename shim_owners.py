@@ -205,6 +205,44 @@ def inspect(root, command, windows, expected=None):
     return rows
 
 
+def workspace_launchers(project, workspace, command, windows, expected=None):
+    base = Path(project).resolve(strict=True)
+    relative_path = Path(workspace)
+    if not workspace or relative_path.anchor or ".." in relative_path.parts:
+        raise ValueError("Expected a workspace path relative to the project")
+    here = (base / relative_path).resolve(strict=True)
+    if not here.is_relative_to(base) or not here.is_dir():
+        raise ValueError("Expected a workspace inside the project")
+    levels = []
+    while True:
+        root = here / "node_modules"
+        if root.is_dir():
+            levels.append((root.relative_to(base).as_posix(),
+                           inspect(root, command, windows, expected)))
+        if here == base:
+            break
+        here = here.parent
+    if not levels:
+        raise ValueError("No node_modules between workspace and project root")
+    result = []
+    for i in range(len(levels[0][1])):
+        present = [(location, rows[i]) for location, rows in levels
+                   if "missing-launcher" not in rows[i]["issues"]]
+        if present:
+            location, row = present[0]
+        else:
+            location = None
+            row = next((rows[i] for _, rows in levels if rows[i]["claims"]),
+                       levels[0][1][i])
+        row["selected_level"] = location
+        row["shadowed_levels"] = [name for name, _ in present[1:]]
+        result.append(row)
+    if len({row["selected_level"] for row in result} - {None}) > 1:
+        for row in result:
+            row["issues"].append("split-level")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -214,6 +252,8 @@ def main():
     parser.add_argument("--omit", choices=("dev", "optional"), action="append", default=[],
                         help="exclude flagged packages from --lockfile predictions (repeatable)")
     parser.add_argument("-C", default=".", help="npm project directory")
+    parser.add_argument("--from-workspace", metavar="DIR",
+                        help="look for the nearest launcher per suffix up to -C")
     parser.add_argument("--expect-provider", metavar="PACKAGE",
                         help="check installed launchers against a package directory or alias")
     parser.add_argument("--platform", choices=["windows", "posix"],
@@ -222,11 +262,16 @@ def main():
     args = parser.parse_args()
     if args.expect_provider is not None and args.command is None:
         parser.error("--expect-provider requires a single command")
+    if args.from_workspace is not None and args.command is None:
+        parser.error("--from-workspace requires a single command")
     if args.omit and not args.lockfile:
         parser.error("--omit requires --lockfile")
     try:
         if args.lockfile:
             rows = predict(Path(args.C) / "package-lock.json", args.platform == "windows", args.omit)
+        elif args.from_workspace is not None:
+            rows = workspace_launchers(args.C, args.from_workspace, args.command,
+                                       args.platform == "windows", args.expect_provider)
         else:
             rows = inspect(Path(args.C) / "node_modules", args.command, args.platform == "windows",
                            args.expect_provider)
@@ -238,6 +283,10 @@ def main():
     else:
         for row in rows:
             print(ascii(row["launcher"]), ", ".join(row["issues"]) or "ok")
+            if "selected_level" in row:
+                print("  selected", ascii(row["selected_level"]))
+                for location in row["shadowed_levels"]:
+                    print("  shadowed", ascii(location))
             if "expected_provider" in row:
                 print("  expected", ascii(row["expected_provider"]))
             for claim in row["claims"]:

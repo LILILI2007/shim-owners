@@ -44,6 +44,40 @@ Other findings still cause exit 1, including a collision even when the
 current launcher points to the expected provider. Use with one installed
 command only.
 
+## Trace nested workspace launchers
+
+If a workspace has its own node_modules, check the nearest launcher at
+each filename from that directory up to the project root.
+
+```sh
+python shim_owners.py -C . sample-cli --from-workspace apps/team-b --expect-provider tool-b
+python shim_owners.py -C . sample-cli --from-workspace apps/team-b --json
+```
+
+Pass an existing project-relative directory without parent traversals.
+The folder need not be registered in package.json. The search checks
+node_modules/.bin in that directory and every ancestor through -C.
+It uses the first entry for each launcher name even when broken or
+unrecognized. An outer launcher alone is normal for a hoisted install.
+
+Each row adds selected_level and shadowed_levels relative to -C. Claims
+and issues describe the selected installation level. A null selection
+means the launcher is missing at every level. In that case any claims
+come from the nearest level declaring that filename. A split-level
+issue flags Windows launcher names selected from different levels.
+
+For example, in an offline nested npm 11.16.0 install on Windows,
+npm run used the workspace provider. Removing only the workspace CMD
+wrapper in the test fixture caused npm run to use the root provider
+while the bare and PowerShell wrappers still pointed to the local one.
+
+This is a bounded file search. Shell aliases, executable permissions,
+PATH outside the project, extension precedence and npm exec selection
+can change what runs. The command checks declarations at each existing
+level, so malformed installation metadata can stop the scan even if a
+nearer launcher exists.
+
+
 ## Predict conflicts before installing
 
 Use an existing npm package-lock.json (version 2 or 3) without
